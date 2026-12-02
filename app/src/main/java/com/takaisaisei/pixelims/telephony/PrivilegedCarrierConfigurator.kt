@@ -38,8 +38,10 @@ class PrivilegedCarrierConfigurator(context: Context) {
 
     private fun override(subId: Int, overrides: PersistableBundle?): Boolean {
         val manager = carrierConfig ?: return false
-        // Take the overload with the most parameters: the persistent one, when present, so the
-        // override survives reboots. The first declared match may be the non-persistent overload.
+        // Prefer overrideConfig(subId, bundle, persistent) so the call is explicit, whatever order
+        // the overloads are declared in. The override must not be persistent: the system rejects
+        // persistent=true from non-system apps (SecurityException on Android 17), so it is lost
+        // on reboot and "Apply on boot" writes it again.
         val method = manager.javaClass.declaredMethods
             .filter { it.name == "overrideConfig" }
             .maxByOrNull { it.parameterTypes.size }
@@ -48,7 +50,7 @@ class PrivilegedCarrierConfigurator(context: Context) {
         return runCatching {
             // Older signature: overrideConfig(subId, bundle); newer: overrideConfig(subId, bundle, persistent)
             if (method.parameterTypes.size == 3) {
-                method.invoke(manager, subId, overrides, true)
+                method.invoke(manager, subId, overrides, false)
             } else {
                 method.invoke(manager, subId, overrides)
             }
