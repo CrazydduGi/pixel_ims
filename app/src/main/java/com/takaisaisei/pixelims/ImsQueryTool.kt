@@ -27,7 +27,7 @@ object ImsQueryTool {
                     BrokerContract.encodeFeature(
                         slot,
                         feature,
-                        effective[feature.effectiveKey] == true
+                        feature.isEffectivelyOn(effective[feature.effectiveKey])
                     )
                 )
             }

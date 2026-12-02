@@ -37,6 +37,13 @@ enum class Feature(
             BoolOverride("vonr_setting_visibility_bool"),
         )
     ),
+    // VoNR only runs on 5G standalone, which some carrier configs leave out (NSA only).
+    NR_SA(
+        "nr_sa", default = false, userFacing = true, overrides = listOf(
+            // CarrierConfigManager.CARRIER_NR_AVAILABILITY_NSA (1) and _SA (2).
+            IntArrayOverride("carrier_nr_availabilities_int_array", on = listOf(1, 2)),
+        )
+    ),
     VOWIFI(
         "vowifi", default = true, userFacing = true, overrides = listOf(
             BoolOverride("carrier_wfc_ims_available_bool"),
@@ -104,6 +111,9 @@ enum class Feature(
     /** The representative key read back to show the feature's effective on/off state. */
     val effectiveKey: String get() = overrides.first().key
 
+    /** Whether the raw effective carrier-config [value] of [effectiveKey] means the feature is on. */
+    fun isEffectivelyOn(value: Any?): Boolean = overrides.first().isOn(value)
+
     /** The feature's user-selectable int override. */
     val intChoice: IntChoice? get() = overrides.filterIsInstance<IntChoice>().firstOrNull()
 
@@ -124,8 +134,14 @@ enum class Feature(
 sealed interface Override {
     val key: String
 
-    /** The value to write for the feature's [enabled] state and any [user]-selected value. */
-    fun bundleValue(enabled: Boolean, user: CfgValue?): CfgValue
+    /**
+     * The value to write for the feature's [enabled] state and any [user]-selected value, or null
+     * to leave the key out of the bundle so the carrier's own value applies.
+     */
+    fun bundleValue(enabled: Boolean, user: CfgValue?): CfgValue?
+
+    /** Whether the raw effective carrier-config [value] of [key] means the feature is on. */
+    fun isOn(value: Any?): Boolean = value == true
 
     /** Non-null for user-editable overrides: the persisted value until the user picks another. */
     val editableDefault: CfgValue? get() = null
@@ -159,4 +175,19 @@ data class IntChoice(
 
     override fun bundleValue(enabled: Boolean, user: CfgValue?): CfgValue =
         CfgValue.IntVal(if (enabled) (user as? CfgValue.IntVal)?.v ?: default else offValue)
+}
+
+/**
+ * An int-array key written as [on] while the feature is on. While off the key is left out of the
+ * bundle, so the carrier's own value applies again (the broker clears before every apply).
+ */
+data class IntArrayOverride(
+    override val key: String,
+    val on: List<Int>,
+) : Override {
+    override fun bundleValue(enabled: Boolean, user: CfgValue?): CfgValue? =
+        if (enabled) CfgValue.IntArr(on) else null
+
+    override fun isOn(value: Any?): Boolean =
+        (value as? IntArray)?.toList()?.containsAll(on) == true
 }
