@@ -16,7 +16,7 @@ android {
         minSdk = 31
         targetSdk = 36
         versionCode = 4
-        versionName = "1.1.1"
+        versionName = "1.1.1-sa"
 
         // Force the Android 12/13 detached apply path.
         val forceDetached = (System.getenv("FORCE_DETACHED")

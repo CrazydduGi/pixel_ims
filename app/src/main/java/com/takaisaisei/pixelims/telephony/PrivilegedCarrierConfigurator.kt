@@ -38,7 +38,13 @@ class PrivilegedCarrierConfigurator(context: Context) {
 
     private fun override(subId: Int, overrides: PersistableBundle?): Boolean {
         val manager = carrierConfig ?: return false
-        val method = findMethod(manager, "overrideConfig") ?: return false
+        // Take the overload with the most parameters: the persistent one, when present, so the
+        // override survives reboots. The first declared match may be the non-persistent overload.
+        val method = manager.javaClass.declaredMethods
+            .filter { it.name == "overrideConfig" }
+            .maxByOrNull { it.parameterTypes.size }
+            ?.apply { isAccessible = true }
+            ?: return false
         return runCatching {
             // Older signature: overrideConfig(subId, bundle); newer: overrideConfig(subId, bundle, persistent)
             if (method.parameterTypes.size == 3) {

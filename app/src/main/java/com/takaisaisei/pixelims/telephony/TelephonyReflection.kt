@@ -46,11 +46,12 @@ object TelephonyReflection {
     }.getOrDefault(false)
 
     /**
-     * Reads the *effective* carrier configuration for [subId] and returns the boolean value of each
-     * requested [keys] entry. Runs unfiltered because the caller (the shell-uid `app_process`) holds
-     * `READ_PRIVILEGED_PHONE_STATE`. Missing keys default to false.
+     * Reads the *effective* carrier configuration for [subId] and returns the raw value of each
+     * requested [keys] entry (null when missing). Runs unfiltered because the caller (the shell-uid
+     * `app_process`) holds `READ_PRIVILEGED_PHONE_STATE`.
      */
-    fun readFeatureConfig(subId: Int, keys: Collection<String>): Map<String, Boolean> =
+    @Suppress("DEPRECATION") // BaseBundle.get: the keys hold values of different types.
+    fun readFeatureConfig(subId: Int, keys: Collection<String>): Map<String, Any?> =
         runCatching {
             val loader =
                 asInterface(SERVICE_CARRIER_CONFIG, ICARRIER_CONFIG_LOADER) ?: return emptyMap()
@@ -72,7 +73,7 @@ object TelephonyReflection {
                             ).invoke(loader, subId, CALLER_PACKAGE)
                         }.getOrNull()
                     ) as? PersistableBundle ?: return emptyMap()
-            keys.associateWith { bundle.getBoolean(it, false) }
+            keys.associateWith { bundle.get(it) }
         }.getOrDefault(emptyMap())
 
     // Looks up a system service binder and wraps it in its AIDL stub interface.
