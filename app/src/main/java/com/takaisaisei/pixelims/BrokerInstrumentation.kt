@@ -84,12 +84,11 @@ class BrokerInstrumentation : Instrumentation() {
             // Always start from the carrier defaults: overrides are merged, so a key left out of
             // the bundle (a feature that writes nothing while off) would keep its last value.
             configurator.clearOverrides(sub.subId)
-            if (!clear) {
-                configurator.applyOverrides(
-                    sub.subId,
-                    settings.readConfig(sub.slot).toCarrierOverrides()
-                )
-            }
+            val written = clear || configurator.applyOverrides(
+                sub.subId,
+                settings.readConfig(sub.slot).toCarrierOverrides()
+            )
+            if (written) settings.markApplied(sub.slot)
             configurator.resetIms(sub.slot)
         }
         return subs
