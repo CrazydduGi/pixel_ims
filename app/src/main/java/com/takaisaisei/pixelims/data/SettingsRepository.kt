@@ -3,6 +3,7 @@ package com.takaisaisei.pixelims.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.edit
 import com.takaisaisei.pixelims.domain.CfgValue
 import com.takaisaisei.pixelims.domain.Feature
@@ -17,6 +18,8 @@ import com.takaisaisei.pixelims.domain.SlotConfig
  * change.
  */
 class SettingsRepository(context: Context) {
+
+    private val resolver = context.applicationContext.contentResolver
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -60,6 +63,26 @@ class SettingsRepository(context: Context) {
         prefs.edit(commit = true) { putStringSet(KEY_BOOT_SLOTS, encodeSlots(updated)) }
     }
 
+    /** Records that [slot] was written during the current boot; overrides are lost on reboot. */
+    fun markApplied(slot: Int) {
+        prefs.edit(commit = true) { putInt(appliedKey(slot), bootCount()) }
+    }
+
+    /** Apply-on-boot slots that have not been written since the last reboot. */
+    fun pendingBootSlots(): Set<Int> {
+        val boot = bootCount()
+        return bootSlots().filterTo(mutableSetOf()) { prefs.getInt(appliedKey(it), -1) != boot }
+    }
+
+    /** Whether the app itself turned wireless debugging on and still has to turn it off. */
+    var wirelessDebuggingForced: Boolean
+        get() = prefs.getBoolean(KEY_WIRELESS_FORCED, false)
+        set(value) = prefs.edit(commit = true) { putBoolean(KEY_WIRELESS_FORCED, value) }
+
+    private fun bootCount(): Int = Settings.Global.getInt(resolver, Settings.Global.BOOT_COUNT, 0)
+
+    private fun appliedKey(slot: Int) = "applied_boot_count_slot_$slot"
+
     /** Records that the boot re-apply was dispatched during the current boot session. */
     fun markBootApplyFired() {
         prefs.edit(commit = true) { putLong(KEY_BOOT_FIRED_AT, SystemClock.elapsedRealtime()) }
@@ -89,6 +112,7 @@ class SettingsRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "ims_settings"
         private const val KEY_BOOT_SLOTS = "apply_on_boot_slots"
+        private const val KEY_WIRELESS_FORCED = "wireless_debugging_forced"
         private const val KEY_BOOT_FIRED_AT = "boot_apply_fired_at"
     }
 }

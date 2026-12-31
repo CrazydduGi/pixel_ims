@@ -151,6 +151,16 @@ class AdbController(context: Context) {
         }
     }
 
+    /** Reads the IMS status once; failures are ignored because the status is only informative. */
+    suspend fun queryImsStatus(port: Int, onResult: (SlotQuery) -> Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                Kadb.create(HOST, port, POLL_TIMEOUT_MS, POLL_TIMEOUT_MS)
+                    .use { queryOnce(it, onResult) }
+            }.onFailure { Log.d(TAG, "IMS query error: ${it.message}") }
+        }
+    }
+
     private fun queryOnce(kadb: Kadb, onResult: (SlotQuery) -> Unit) {
         val pathResponse = kadb.shell("pm path $packageName")
         if (pathResponse.exitCode != 0) return

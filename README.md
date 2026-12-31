@@ -33,7 +33,12 @@ There is no public API to change carrier config, so the app borrows shell privil
 1. Open the app and follow the setup card: enable Wireless Debugging and enter the pairing code
    from the system dialog (you can type it straight from the notification).
 2. Pick a SIM, toggle the features you want, and tap **Apply**.
-3. Optionally enable **Apply on boot** so the configuration survives restarts.
+3. Optionally enable **Apply on boot** so the configuration survives restarts. Android drops the
+   configuration on every reboot, so the app writes it again once the phone is unlocked and on a
+   Wi-Fi network where you have allowed Wireless Debugging, turning Wireless Debugging on only for
+   that moment (Android 14+). Opening the app does the same if it has not happened yet.
+   Android also forgets pairings unused for 7 days; turn on **Disable adb authorization timeout**
+   in Developer options to keep this one.
 4. Use **Restore** to return a SIM to its carrier defaults.
 
 ## Disclaimer

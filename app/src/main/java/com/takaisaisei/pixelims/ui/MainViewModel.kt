@@ -10,6 +10,7 @@ import com.takaisaisei.pixelims.R
 import com.takaisaisei.pixelims.adb.AdbController
 import com.takaisaisei.pixelims.adb.AdbDiscovery
 import com.takaisaisei.pixelims.adb.AdbEndpoint
+import com.takaisaisei.pixelims.boot.BootApplier
 import com.takaisaisei.pixelims.data.SettingsRepository
 import com.takaisaisei.pixelims.domain.CfgValue
 import com.takaisaisei.pixelims.domain.Feature
@@ -17,6 +18,7 @@ import com.takaisaisei.pixelims.domain.SlotQuery
 import com.takaisaisei.pixelims.domain.SlotStatus
 import com.takaisaisei.pixelims.system.ConnectivityMonitor
 import com.takaisaisei.pixelims.system.NotificationController
+import com.takaisaisei.pixelims.system.WirelessDebugging
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val subscriptions = application.getSystemService(SubscriptionManager::class.java)
     private val telephony = application.getSystemService(TelephonyManager::class.java)
 
+    private val bootApplier = BootApplier(application)
+
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
@@ -48,12 +52,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var authJob: Job? = null
     private var pollJob: Job? = null
     private var discoveryJob: Job? = null
+    private var autoApplyJob: Job? = null
     private var isForeground = true
 
     init {
         _uiState.update { withConfig(it, it.selectedSlot).copy(bootSlots = settings.bootSlots()) }
         startDiscovery()
         observeWifi()
+        autoApply()
     }
 
     /** Driven by the Activity lifecycle: stop all ADB work in the background, resume in foreground. */
@@ -64,6 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startDiscovery()
             // Discovery won't re-emit an unchanged port, so resume polling for the known one.
             if (_uiState.value.port != null) restartAdbForPort()
+            autoApply()
         } else {
             // Backgrounded: stop discovery and release the ADB port.
             if (_uiState.value.isAuthorized) stopDiscovery()
@@ -144,6 +151,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Writes the apply-on-boot settings if the boot worker has not done so since the last reboot,
+     * so opening the app is enough to get them back.
+     */
+    private fun autoApply() {
+        if (ApplyMode.detached || !isForeground || _uiState.value.isApplying) return
+        if (autoApplyJob?.isActive == true || !bootApplier.hasPending()) return
+        autoApplyJob = viewModelScope.launch {
+            _uiState.update { it.copy(isApplying = true) }
+            val outcome = try {
+                bootApplier.applyPending(notify = false) { port ->
+                    adb.queryImsStatus(port, ::applyQuery)
+                }
+            } finally {
+                _uiState.update { it.copy(isApplying = false) }
+            }
+            if (!WirelessDebugging.isEnabled(getApplication())) {
+                // The port is gone; forget it so nothing keeps connecting to it.
+                authJob?.cancel()
+                pollJob?.cancel()
+                _uiState.update { it.copy(port = null) }
+            }
+            when (outcome) {
+                BootApplier.Outcome.NOTHING_TO_DO -> null
+                BootApplier.Outcome.APPLIED -> R.string.msg_auto_apply_done
+                BootApplier.Outcome.NO_WIFI -> R.string.msg_auto_apply_no_wifi
+                BootApplier.Outcome.DEBUGGING_UNAVAILABLE -> R.string.msg_auto_apply_not_allowed
+                BootApplier.Outcome.NOT_PAIRED -> R.string.msg_auto_apply_not_paired
+                BootApplier.Outcome.FAILED -> R.string.msg_auto_apply_failed
+            }?.let { emit(UiMessage(it)) }
+        }
+    }
+
     private fun runApply(clear: Boolean, failureMessage: Int) {
         val port = _uiState.value.port
         if (port == null) {
@@ -189,6 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeWifi() = viewModelScope.launch {
         connectivity.wifiConnected().collect { connected ->
             _uiState.update { it.copy(isWifiConnected = connected) }
+            if (connected) autoApply()
         }
     }
 
@@ -203,7 +244,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         authJob = viewModelScope.launch {
             val authorized = adb.isAuthorized(port)
             _uiState.update { it.copy(isAuthorized = authorized) }
-            if (authorized) adb.grantPermissionsIfNeeded(port)
+            if (authorized) {
+                adb.grantPermissionsIfNeeded(port)
+                autoApply()
+            }
         }
         pollJob = viewModelScope.launch {
             adb.pollImsStatus(

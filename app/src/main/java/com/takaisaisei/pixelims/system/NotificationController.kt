@@ -67,6 +67,18 @@ class NotificationController(context: Context) {
             )
         }
 
+        showStatus(title, text)
+    }
+
+    fun showBootApplyFailed() {
+        ensureChannels()
+        showStatus(
+            appContext.getString(R.string.notif_boot_failed_title),
+            appContext.getString(R.string.notif_boot_failed_text),
+        )
+    }
+
+    private fun showStatus(title: String, text: String) {
         val contentIntent = PendingIntent.getActivity(
             appContext,
             0,

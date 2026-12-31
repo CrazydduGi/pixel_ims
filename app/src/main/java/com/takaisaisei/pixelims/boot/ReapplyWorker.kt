@@ -11,6 +11,7 @@ import com.takaisaisei.pixelims.adb.AdbEndpoint
 import com.takaisaisei.pixelims.data.SettingsRepository
 import com.takaisaisei.pixelims.domain.BrokerContract
 import com.takaisaisei.pixelims.system.ConnectivityMonitor
+import com.takaisaisei.pixelims.system.NotificationController
 import com.takaisaisei.pixelims.system.WirelessDebugging
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -23,11 +24,12 @@ class ReapplyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val settings = SettingsRepository(applicationContext)
         if (settings.bootSlots().isEmpty()) return Result.success()
 
+        if (!ApplyMode.detached) return applyAttached()
+
         // On Android < 14 apply is detached: `am instrument` force-stops this very worker after
         // dispatch, which WorkManager treats as a failure and reschedules. Skip if we already fired
         // during this boot to avoid a loop.
-        val detached = ApplyMode.detached
-        if (detached && settings.bootApplyAlreadyFired()) {
+        if (settings.bootApplyAlreadyFired()) {
             Log.d(TAG, "Boot re-apply already dispatched this boot; skipping")
             return Result.success()
         }
@@ -61,19 +63,25 @@ class ReapplyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return Result.retry()
         }
 
-        if (detached) {
-            // Mark before firing: the force-stop may kill us before we can return.
-            settings.markBootApplyFired()
-            adb.runApply(port, BrokerContract.SLOT_ALL_BOOT, clear = false, notify = true)
-            return Result.success()
+        // Mark before firing: the force-stop may kill us before we can return.
+        settings.markBootApplyFired()
+        adb.runApply(port, BrokerContract.SLOT_ALL_BOOT, clear = false, notify = true)
+        return Result.success()
+    }
+
+    private suspend fun applyAttached(): Result =
+        when (BootApplier(applicationContext).applyPending(notify = true)) {
+            BootApplier.Outcome.NOTHING_TO_DO, BootApplier.Outcome.APPLIED -> Result.success()
+            BootApplier.Outcome.NO_WIFI -> Result.retry()
+            // The system asks the user to allow this network; retrying would only ask again.
+            BootApplier.Outcome.DEBUGGING_UNAVAILABLE -> giveUp()
+            BootApplier.Outcome.NOT_PAIRED, BootApplier.Outcome.FAILED ->
+                if (runAttemptCount + 1 < MAX_ATTEMPTS) Result.retry() else giveUp()
         }
-        return adb.runApply(port, BrokerContract.SLOT_ALL_BOOT, clear = false, notify = true).fold(
-            onSuccess = { Result.success() },
-            onFailure = {
-                Log.e(TAG, "Boot re-apply failed", it)
-                Result.retry()
-            },
-        )
+
+    private fun giveUp(): Result {
+        NotificationController(applicationContext).showBootApplyFailed()
+        return Result.failure()
     }
 
     private suspend fun discoverPort(discovery: AdbDiscovery): Int? =
@@ -84,6 +92,7 @@ class ReapplyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     companion object {
         const val WORK_NAME = "reapply_on_boot"
         private const val TAG = "ReapplyWorker"
+        private const val MAX_ATTEMPTS = 5
         private const val DISCOVERY_WINDOW_MS = 15_000L
     }
 }
